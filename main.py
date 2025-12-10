@@ -87,13 +87,14 @@ def find_node_modules(root_path: str, history: dict) -> list[dict]:
     return node_modules_list
 
 
-def delete_node_modules(root_path: str, node_modules_list: list[dict]) -> tuple[int, int]:
+def delete_node_modules(root_path: str, node_modules_list: list[dict], history: dict) -> tuple[int, int]:
     """
     Delete all node_modules folders from the given list.
     
     Args:
         root_path: The root path being processed
         node_modules_list: List of node_modules dictionaries with path and status
+        history: History dictionary to save after each deletion
         
     Returns:
         Tuple of (successful_deletions, failed_deletions)
@@ -115,6 +116,14 @@ def delete_node_modules(root_path: str, node_modules_list: list[dict]) -> tuple[
             item['deleted_at'] = datetime.now().isoformat()
             success_count += 1
             print(f"✅ Deletado com sucesso!")
+            
+            # Save history after each successful deletion
+            history[root_path] = {
+                'last_scan': datetime.now().isoformat(),
+                'node_modules': node_modules_list
+            }
+            save_history(history)
+            
         except PermissionError:
             print(f"❌ Erro de permissão ao deletar: {path}")
             failed_count += 1
@@ -162,6 +171,13 @@ def main():
         print("✨ Nenhuma pasta node_modules encontrada!")
         return
     
+    # Save history after scan
+    history[folder_path] = {
+        'last_scan': datetime.now().isoformat(),
+        'node_modules': node_modules_list
+    }
+    save_history(history)
+    
     # Display found folders
     existentes = [item for item in node_modules_list if item['status'] == 'existente']
     deletados = [item for item in node_modules_list if item['status'] == 'deletado']
@@ -207,15 +223,8 @@ def main():
     
     print("\n🚀 Iniciando deleção...\n")
     
-    # Delete the folders
-    success, failed = delete_node_modules(folder_path, node_modules_list)
-    
-    # Update history
-    history[folder_path] = {
-        'last_scan': datetime.now().isoformat(),
-        'node_modules': node_modules_list
-    }
-    save_history(history)
+    # Delete the folders (history is saved after each deletion)
+    success, failed = delete_node_modules(folder_path, node_modules_list, history)
     
     # Summary
     print()
