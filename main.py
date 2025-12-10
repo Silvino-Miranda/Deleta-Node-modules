@@ -1,26 +1,82 @@
 import os
 import shutil
+import json
 from pathlib import Path
+from datetime import datetime
 
 
-def find_node_modules(root_path: str) -> list[str]:
+JSON_FILE = "node_modules_history.json"
+from datetime import datetime
+
+
+JSON_FILE = "node_modules_history.json"
+
+
+def load_history() -> dict:
+    """
+    Load the history from JSON file.
+    
+    Returns:
+        Dictionary with root paths and their node_modules entries
+    """
+    if os.path.exists(JSON_FILE):
+        try:
+            with open(JSON_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"⚠️  Erro ao carregar histórico: {e}")
+            return {}
+    return {}
+
+
+def save_history(history: dict) -> None:
+    """
+    Save the history to JSON file.
+    
+    Args:
+        history: Dictionary with root paths and their node_modules entries
+    """
+    try:
+        with open(JSON_FILE, 'w', encoding='utf-8') as f:
+            json.dump(history, f, indent=2, ensure_ascii=False)
+    except Exception as e:
+        print(f"⚠️  Erro ao salvar histórico: {e}")
+
+
+def find_node_modules(root_path: str, history: dict) -> list[dict]:
     """
     Recursively find all node_modules folders in the given root path.
     
     Args:
         root_path: The root directory to start searching from
+        history: Existing history data
         
     Returns:
-        A list of paths to node_modules folders
+        A list of dictionaries with path and status
     """
-    node_modules_paths = []
+    node_modules_list = []
+    existing_paths = {item['path']: item for item in history.get(root_path, {}).get('node_modules', [])}
     
     try:
         for dirpath, dirnames, _ in os.walk(root_path):
             # Check if node_modules is in the current directory
             if 'node_modules' in dirnames:
                 node_modules_path = os.path.join(dirpath, 'node_modules')
-                node_modules_paths.append(node_modules_path)
+                
+                # Check if this path was in history
+                if node_modules_path in existing_paths:
+                    # Keep existing status if it was deleted, otherwise mark as existente
+                    old_status = existing_paths[node_modules_path]['status']
+                    status = old_status if old_status == 'deletado' else 'existente'
+                else:
+                    status = 'existente'
+                
+                node_modules_list.append({
+                    'path': node_modules_path,
+                    'status': status,
+                    'found_at': datetime.now().isoformat()
+                })
+                
                 # Remove node_modules from dirnames to avoid traversing into it
                 dirnames.remove('node_modules')
     except PermissionError as e:
@@ -28,40 +84,16 @@ def find_node_modules(root_path: str) -> list[str]:
     except Exception as e:
         print(f"⚠️  Erro ao buscar pastas: {e}")
     
-    return node_modules_paths
+    return node_modules_list
 
 
-def get_folder_size(folder_path: str) -> float:
+def delete_node_modules(root_path: str, node_modules_list: list[dict]) -> tuple[int, int]:
     """
-    Calculate the total size of a folder in MB.
+    Delete all node_modules folders from the given list.
     
     Args:
-        folder_path: Path to the folder
-        
-    Returns:
-        Size in megabytes
-    """
-    total_size = 0
-    try:
-        for dirpath, _, filenames in os.walk(folder_path):
-            for filename in filenames:
-                filepath = os.path.join(dirpath, filename)
-                try:
-                    total_size += os.path.getsize(filepath)
-                except (OSError, FileNotFoundError):
-                    continue
-    except Exception:
-        pass
-    
-    return total_size / (1024 * 1024)  # Convert to MB
-
-
-def delete_node_modules(paths: list[str]) -> tuple[int, int]:
-    """
-    Delete all node_modules folders from the given paths.
-    
-    Args:
-        paths: List of node_modules folder paths to delete
+        root_path: The root path being processed
+        node_modules_list: List of node_modules dictionaries with path and status
         
     Returns:
         Tuple of (successful_deletions, failed_deletions)
@@ -69,10 +101,18 @@ def delete_node_modules(paths: list[str]) -> tuple[int, int]:
     success_count = 0
     failed_count = 0
     
-    for path in paths:
+    for item in node_modules_list:
+        path = item['path']
+        
+        # Skip if already deleted
+        if item['status'] == 'deletado':
+            continue
+            
         try:
             print(f"🗑️  Deletando: {path}")
             shutil.rmtree(path)
+            item['status'] = 'deletado'
+            item['deleted_at'] = datetime.now().isoformat()
             success_count += 1
             print(f"✅ Deletado com sucesso!")
         except PermissionError:
@@ -91,11 +131,17 @@ def main():
     print("=" * 60)
     print()
     
+    # Load existing history
+    history = load_history()
+    
     # Ask for the folder path
     folder_path = input("📁 Digite o caminho da pasta para buscar node_modules: ").strip()
     
     # Remove quotes if user pasted a path with quotes
     folder_path = folder_path.strip('"').strip("'")
+    
+    # Normalize path
+    folder_path = os.path.abspath(folder_path)
     
     # Validate path
     if not os.path.exists(folder_path):
@@ -110,36 +156,66 @@ def main():
     print("⏳ Aguarde, isso pode levar alguns momentos...\n")
     
     # Find all node_modules folders
-    node_modules_paths = find_node_modules(folder_path)
+    node_modules_list = find_node_modules(folder_path, history)
     
-    if not node_modules_paths:
+    if not node_modules_list:
         print("✨ Nenhuma pasta node_modules encontrada!")
         return
     
     # Display found folders
-    print(f"📦 Encontradas {len(node_modules_paths)} pasta(s) node_modules:\n")
-    total_size = 0
+    existentes = [item for item in node_modules_list if item['status'] == 'existente']
+    deletados = [item for item in node_modules_list if item['status'] == 'deletado']
     
-    for i, path in enumerate(node_modules_paths, 1):
-        size = get_folder_size(path)
-        total_size += size
-        print(f"{i}. {path}")
-        print(f"   Tamanho: {size:.2f} MB")
+    print(f"📦 Encontradas {len(node_modules_list)} pasta(s) node_modules:")
+    print(f"   ✅ Existentes: {len(existentes)}")
+    print(f"   🗑️  Já deletadas: {len(deletados)}\n")
     
-    print(f"\n💾 Tamanho total: {total_size:.2f} MB ({total_size/1024:.2f} GB)")
+    if existentes:
+        print("Pastas existentes:")
+        for i, item in enumerate(existentes, 1):
+            print(f"{i}. {item['path']}")
+    
+    if deletados:
+        print(f"\nPastas já deletadas anteriormente:")
+        for i, item in enumerate(deletados, 1):
+            print(f"{i}. {item['path']}")
+    
     print()
     
+    if not existentes:
+        print("✨ Nenhuma pasta node_modules existente para deletar!")
+        # Still save the history
+        history[folder_path] = {
+            'last_scan': datetime.now().isoformat(),
+            'node_modules': node_modules_list
+        }
+        save_history(history)
+        return
+    
     # Ask for confirmation
-    confirmation = input("⚠️  Deseja realmente deletar todas essas pastas? (s/n): ").strip().lower()
+    confirmation = input(f"⚠️  Deseja deletar {len(existentes)} pasta(s) existente(s)? (s/n): ").strip().lower()
     
     if confirmation not in ['s', 'sim', 'y', 'yes']:
         print("❌ Operação cancelada pelo usuário.")
+        # Save the scan results anyway
+        history[folder_path] = {
+            'last_scan': datetime.now().isoformat(),
+            'node_modules': node_modules_list
+        }
+        save_history(history)
         return
     
     print("\n🚀 Iniciando deleção...\n")
     
     # Delete the folders
-    success, failed = delete_node_modules(node_modules_paths)
+    success, failed = delete_node_modules(folder_path, node_modules_list)
+    
+    # Update history
+    history[folder_path] = {
+        'last_scan': datetime.now().isoformat(),
+        'node_modules': node_modules_list
+    }
+    save_history(history)
     
     # Summary
     print()
@@ -147,7 +223,7 @@ def main():
     print("📊 Resumo:")
     print(f"✅ Deletadas com sucesso: {success}")
     print(f"❌ Falhas: {failed}")
-    print(f"💾 Espaço liberado: ~{total_size:.2f} MB ({total_size/1024:.2f} GB)")
+    print(f"📝 Histórico salvo em: {JSON_FILE}")
     print("=" * 60)
 
 
