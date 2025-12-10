@@ -1,0 +1,10 @@
+[project]
+name = "deleta-node-modules"
+version = "0.1.0"
+description = "Script para buscar e deletar recursivamente todas as pastas node_modules"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+deleta-node-modules = "main:main"
