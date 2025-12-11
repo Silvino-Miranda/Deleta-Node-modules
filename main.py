@@ -87,6 +87,50 @@ def find_node_modules(root_path: str, history: dict) -> list[dict]:
     return node_modules_list
 
 
+def find_dist(root_path: str, history: dict) -> list[dict]:
+    """
+    Recursively find all dist folders in the given root path.
+    
+    Args:
+        root_path: The root directory to start searching from
+        history: Existing history data
+        
+    Returns:
+        A list of dictionaries with path and status
+    """
+    dist_list = []
+    existing_paths = {item['path']: item for item in history.get(root_path, {}).get('dist', [])}
+    
+    try:
+        for dirpath, dirnames, _ in os.walk(root_path):
+            # Check if dist is in the current directory
+            if 'dist' in dirnames:
+                dist_path = os.path.join(dirpath, 'dist')
+                
+                # Check if this path was in history
+                if dist_path in existing_paths:
+                    # Keep existing status if it was deleted, otherwise mark as existente
+                    old_status = existing_paths[dist_path]['status']
+                    status = old_status if old_status == 'deletado' else 'existente'
+                else:
+                    status = 'existente'
+                
+                dist_list.append({
+                    'path': dist_path,
+                    'status': status,
+                    'found_at': datetime.now().isoformat()
+                })
+                
+                # Remove dist from dirnames to avoid traversing into it
+                dirnames.remove('dist')
+    except PermissionError as e:
+        print(f"⚠️  Permissão negada ao acessar: {e}")
+    except Exception as e:
+        print(f"⚠️  Erro ao buscar pastas: {e}")
+    
+    return dist_list
+
+
 def delete_node_modules(root_path: str, node_modules_list: list[dict], history: dict) -> tuple[int, int]:
     """
     Delete all node_modules folders from the given list.
@@ -134,6 +178,51 @@ def delete_node_modules(root_path: str, node_modules_list: list[dict], history: 
     return success_count, failed_count
 
 
+def delete_dist(root_path: str, dist_list: list[dict], history: dict) -> tuple[int, int]:
+    """
+    Delete all dist folders from the given list.
+    
+    Args:
+        root_path: The root path being processed
+        dist_list: List of dist dictionaries with path and status
+        history: History dictionary to save after each deletion
+        
+    Returns:
+        Tuple of (successful_deletions, failed_deletions)
+    """
+    success_count = 0
+    failed_count = 0
+    
+    for item in dist_list:
+        path = item['path']
+        
+        # Skip if already deleted
+        if item['status'] == 'deletado':
+            continue
+            
+        try:
+            print(f"🗑️  Deletando: {path}")
+            shutil.rmtree(path)
+            item['status'] = 'deletado'
+            item['deleted_at'] = datetime.now().isoformat()
+            success_count += 1
+            print(f"✅ Deletado com sucesso!")
+            
+            # Save history after each successful deletion
+            history[root_path]['dist'] = dist_list
+            history[root_path]['last_scan'] = datetime.now().isoformat()
+            save_history(history)
+            
+        except PermissionError:
+            print(f"❌ Erro de permissão ao deletar: {path}")
+            failed_count += 1
+        except Exception as e:
+            print(f"❌ Erro ao deletar {path}: {e}")
+            failed_count += 1
+    
+    return success_count, failed_count
+
+
 def main():
     print("=" * 60)
     print("🧹 Limpador de node_modules")
@@ -164,75 +253,99 @@ def main():
     print(f"\n🔍 Buscando pastas node_modules em: {folder_path}")
     print("⏳ Aguarde, isso pode levar alguns momentos...\n")
     
-    # Find all node_modules folders
+    # Find all node_modules and dist folders
     node_modules_list = find_node_modules(folder_path, history)
+    dist_list = find_dist(folder_path, history)
     
-    if not node_modules_list:
-        print("✨ Nenhuma pasta node_modules encontrada!")
+    if not node_modules_list and not dist_list:
+        print("✨ Nenhuma pasta node_modules ou dist encontrada!")
         return
     
     # Save history after scan
     history[folder_path] = {
         'last_scan': datetime.now().isoformat(),
-        'node_modules': node_modules_list
+        'node_modules': node_modules_list,
+        'dist': dist_list
     }
     save_history(history)
     
     # Display found folders
-    existentes = [item for item in node_modules_list if item['status'] == 'existente']
-    deletados = [item for item in node_modules_list if item['status'] == 'deletado']
+    nm_existentes = [item for item in node_modules_list if item['status'] == 'existente']
+    nm_deletados = [item for item in node_modules_list if item['status'] == 'deletado']
+    dist_existentes = [item for item in dist_list if item['status'] == 'existente']
+    dist_deletados = [item for item in dist_list if item['status'] == 'deletado']
     
     print(f"📦 Encontradas {len(node_modules_list)} pasta(s) node_modules:")
-    print(f"   ✅ Existentes: {len(existentes)}")
-    print(f"   🗑️  Já deletadas: {len(deletados)}\n")
+    print(f"   ✅ Existentes: {len(nm_existentes)}")
+    print(f"   🗑️  Já deletadas: {len(nm_deletados)}")
     
-    if existentes:
-        print("Pastas existentes:")
-        for i, item in enumerate(existentes, 1):
+    print(f"\n📦 Encontradas {len(dist_list)} pasta(s) dist:")
+    print(f"   ✅ Existentes: {len(dist_existentes)}")
+    print(f"   🗑️  Já deletadas: {len(dist_deletados)}\n")
+    
+    if nm_existentes:
+        print("Pastas node_modules existentes:")
+        for i, item in enumerate(nm_existentes, 1):
             print(f"{i}. {item['path']}")
     
-    if deletados:
+    if dist_existentes:
+        print(f"\nPastas dist existentes:")
+        for i, item in enumerate(dist_existentes, 1):
+            print(f"{i}. {item['path']}")
+    
+    if nm_deletados or dist_deletados:
         print(f"\nPastas já deletadas anteriormente:")
-        for i, item in enumerate(deletados, 1):
+        for i, item in enumerate(nm_deletados + dist_deletados, 1):
             print(f"{i}. {item['path']}")
     
     print()
     
-    if not existentes:
-        print("✨ Nenhuma pasta node_modules existente para deletar!")
+    total_existentes = len(nm_existentes) + len(dist_existentes)
+    
+    if total_existentes == 0:
+        print("✨ Nenhuma pasta node_modules ou dist existente para deletar!")
         # Still save the history
         history[folder_path] = {
             'last_scan': datetime.now().isoformat(),
-            'node_modules': node_modules_list
+            'node_modules': node_modules_list,
+            'dist': dist_list
         }
         save_history(history)
         return
     
     # Ask for confirmation
-    confirmation = input(f"⚠️  Deseja deletar {len(existentes)} pasta(s) existente(s)? (s/n): ").strip().lower()
+    confirmation = input(f"⚠️  Deseja deletar {total_existentes} pasta(s) existente(s)? (s/n): ").strip().lower()
     
     if confirmation not in ['s', 'sim', 'y', 'yes']:
         print("❌ Operação cancelada pelo usuário.")
         # Save the scan results anyway
         history[folder_path] = {
             'last_scan': datetime.now().isoformat(),
-            'node_modules': node_modules_list
+            'node_modules': node_modules_list,
+            'dist': dist_list
         }
         save_history(history)
         return
     
     print("\n🚀 Iniciando deleção...\n")
     
-    # Delete the folders (history is saved after each deletion)
-    success, failed = delete_node_modules(folder_path, node_modules_list, history)
+    # Delete node_modules folders (history is saved after each deletion)
+    nm_success, nm_failed = delete_node_modules(folder_path, node_modules_list, history)
+    
+    # Delete dist folders (history is saved after each deletion)
+    dist_success, dist_failed = delete_dist(folder_path, dist_list, history)
     
     # Summary
     print()
     print("=" * 60)
     print("📊 Resumo:")
-    print(f"✅ Deletadas com sucesso: {success}")
-    print(f"❌ Falhas: {failed}")
-    print(f"📝 Histórico salvo em: {JSON_FILE}")
+    print(f"\nnode_modules:")
+    print(f"  ✅ Deletadas com sucesso: {nm_success}")
+    print(f"  ❌ Falhas: {nm_failed}")
+    print(f"\ndist:")
+    print(f"  ✅ Deletadas com sucesso: {dist_success}")
+    print(f"  ❌ Falhas: {dist_failed}")
+    print(f"\n📝 Histórico salvo em: {JSON_FILE}")
     print("=" * 60)
 
 
